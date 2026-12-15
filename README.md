@@ -10,6 +10,7 @@ There is one tool per job:
 | `s1_calibrate.py` | calibrates the drive **for one load**, writes `profiles/<name>.json`, saves to the drive |
 | `s1_speed.py` | speed control only: pick a load profile, type an RPM |
 | `s1_common.py` | shared code used by both (not run directly) |
+| `INSTALL.md` | installation on Linux, Windows and macOS |
 | `requirements.txt` | Python dependency (`odrive` 0.6.11) |
 | `profiles/` | one JSON per load (see [Profiles](#profiles)), created by `s1_calibrate.py` |
 
@@ -19,30 +20,21 @@ There is one tool per job:
 
 ---
 
-## Setup (once per computer)
+## Setup
 
-Everything runs from this folder with the project's own Python environment:
+See **[INSTALL.md](INSTALL.md)** for installation on Linux, Windows and macOS, including the
+ODrive-specific USB setup for each (udev rules on Linux, no driver on Windows unless an old Zadig
+driver is present, nothing on macOS).
 
-```bash
-cd odrive-controll
-.venv/bin/python s1_speed.py
-```
-
-If `.venv/` is missing, recreate it:
+Short version (Linux / macOS):
 
 ```bash
+git clone https://github.com/n2048-creative-technology/odrive-s1.git && cd odrive-s1
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python s1_speed.py --profile no-load
 ```
 
-**USB permission (Linux).** If you see `LIBUSB_ERROR_ACCESS`, install a udev rule and replug the drive:
-
-```bash
-sudo tee /etc/udev/rules.d/91-odrive.rules >/dev/null <<'EOF'
-SUBSYSTEM=="usb", ATTR{idVendor}=="1209", ATTR{idProduct}=="0d3[0-9]", MODE="0666", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="df11", MODE="0666"
-EOF
-sudo udevadm control --reload-rules && sudo udevadm trigger
-```
+The commands in this document use `.venv/bin/python`; on **Windows** use `.venv\Scripts\python`.
 
 Only **one program** can talk to the drive at a time. Close `s1_speed.py` before calibrating,
 and close the ODrive web GUI or `odrivetool` before using either tool.
@@ -233,7 +225,7 @@ or gearbox, or a higher-resolution encoder.
 
 | symptom | cause / fix |
 |---|---|
-| `LIBUSB_ERROR_ACCESS` | udev rule missing: see [Setup](#setup-once-per-computer) |
+| `LIBUSB_ERROR_ACCESS` | udev rule missing: see [INSTALL.md](INSTALL.md#2-usb-permissions-odrive-specific-required) |
 | `device is in use by another program` | another tool holds the drive: close `s1_speed.py`, the web GUI or `odrivetool` |
 | GUI says `NO LOAD PROFILE` | `profiles/` is empty: run `s1_calibrate.py` |
 | GUI warns `encoder calibration changed since this profile was made` | a `--full` calibration happened after this profile: rerun `s1_calibrate.py` for it |
