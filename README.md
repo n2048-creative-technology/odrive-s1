@@ -147,6 +147,12 @@ completes. To abort, press **Ctrl+C**: the drive goes idle and nothing is saved.
 
 (or choose the profile in the dropdown)
 
+![Speed window running the no-load profile at 5 RPM: 4.994 RPM measured, LOCKED, in position control](docs/img/s1_osc_gui.png)
+
+*The speed window at 5 RPM (no-load profile, position control). The 1 s average reads 4.994 RPM,
+the 10 s average error is −0.007 RPM, and the 100 ms ripple is 0.21 RPM. The spike on the left
+of the graph is the switch from velocity to position control. `s1_osc.py` shows the same window.*
+
 - **Start:** type a speed and press **Enter** or **START / SET**. The motor arms and ramps to it.
   Use the ±0.1 / ±1 / ±10 buttons or the slider for adjustments.
 - **STOP** ramps down to zero and disarms. **E-STOP** cuts power immediately and the motor coasts.
@@ -231,6 +237,11 @@ its last speed. For unattended use run with `--osc-timeout 3` and have the appli
 killed, the drive's watchdog disarms the motor within 0.5 s.
 
 ### Pure Data
+
+![s1_osc.py window (left) and the Pd test patch (right), running at 5 RPM over OSC](docs/img/s1_osc_pd.png)
+
+*`s1_osc.py` (left) and `s1_osc_test.pd` (right) on the motor at 5 RPM. The patch's telemetry
+matches the window: target 5, actual 4.94, ripple 0.26 RPM, 24.2 V, armed, position control.*
 
 Open `s1_osc_test.pd` (Pd vanilla 0.51 or newer, no externals) while `s1_osc.py` runs. It
 connects to `localhost:9000` on load and asks for the current status. It has a speed number box
