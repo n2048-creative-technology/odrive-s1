@@ -11,7 +11,7 @@ There is one tool per job:
 | `s1_speed.py` | speed control only: pick a load profile, type an RPM |
 | `s1_common.py` | shared code used by both (not run directly) |
 | `requirements.txt` | Python dependency (`odrive` 0.6.11) |
-| `profiles/` | one JSON per load (see [Profiles](#profiles)). **Not in the repository**: profiles belong to one drive and one load, and `s1_calibrate.py` creates them |
+| `profiles/` | one JSON per load (see [Profiles](#profiles)), created by `s1_calibrate.py` |
 
 > **Status (2026-12-15):** the measurements below were taken on the motor with test scripts.
 > The low-speed position-control steps of `s1_calibrate.py` and the `s1_speed.py` regime switch
@@ -63,7 +63,15 @@ Some calibration belongs to the motor and some belongs to the load:
 So there is **one profile per load**, and all profiles share one motor/encoder calibration.
 `s1_speed.py` uploads the selected profile's anticogging map to the drive when needed.
 
-On a fresh checkout `profiles/` is empty: run `s1_calibrate.py` once before using the GUI.
+Profiles in the repository (made on drive `3970344B3331`, 24 V):
+
+| profile | what it is |
+|---|---|
+| `no-load` | **bare shaft, full calibration** (2026-12-15) with crawl-speed map refinement. Position control up to 10 RPM, velocity control to 1750 RPM. Use this one. |
+| `drive_initial` | earlier stopgap built from the first calibration and gain sweep, velocity control only. Superseded by `no-load`; kept for reference. |
+
+A profile belongs to one drive and one load. On a different drive or with a different load,
+run `s1_calibrate.py` to make a new one: the GUI warns when a profile was made on another drive.
 
 ---
 

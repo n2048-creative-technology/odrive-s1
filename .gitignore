@@ -4,8 +4,5 @@ venv/
 __pycache__/
 *.pyc
 
-# per-drive, per-load calibration results (created by s1_calibrate.py)
-profiles/
-
 # superseded experiments, old rig, CAD (kept locally only)
 archive/
