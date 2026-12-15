@@ -9,6 +9,8 @@ There is one tool per job:
 |---|---|
 | `s1_calibrate.py` | calibrates the drive **for one load**, writes `profiles/<name>.json`, saves to the drive |
 | `s1_speed.py` | speed control only: pick a load profile, type an RPM |
+| `s1_osc.py` | the same speed control, plus OSC: command the motor from TouchDesigner, Pure Data, Max… (see [OSC control](#osc-control)) |
+| `s1_osc_test.pd` | minimal Pure Data patch to test `s1_osc.py` |
 | `s1_common.py` | shared code used by both (not run directly) |
 | `INSTALL.md` | installation on Linux, Windows and macOS |
 | `requirements.txt` | Python dependency (`odrive` 0.6.11) |
@@ -171,6 +173,82 @@ Behind the scenes the GUI:
 Switching profile uploads that load's anticogging map (~1 s). The motor must be stopped first.
 
 If the motor stutters or drifts at low speed after the load changes, calibrate that load again.
+
+---
+
+## OSC control
+
+`s1_osc.py` is `s1_speed.py` with an OSC server added. The drive control is the same code:
+profile, anticogging map, position control at low speed, thermal stop and watchdog. The window
+stays usable alongside OSC.
+
+```bash
+.venv/bin/python s1_osc.py --profile no-load              # window + OSC
+.venv/bin/python s1_osc.py --profile no-load --headless   # OSC only, Ctrl+C ramps down and quits
+```
+
+### Messages to `s1_osc.py` (UDP port 9000)
+
+| address | argument | effect |
+|---|---|---|
+| `/rpm` | float or int | target speed, 0 … the profile's max (clamped). Above 0 arms the motor; `0` holds the shaft still, still armed |
+| `/stop` | – | ramp down to 0 and disarm |
+| `/estop` | – | disarm immediately; the motor coasts |
+| `/profile` | string | load another profile (only while stopped) |
+| `/query` | – | reply at once with `/status`, `/profile`, `/max_rpm`, `/tel` |
+| `/ping` | – | heartbeat, only needed with `--osc-timeout` (any message counts) |
+
+A fader can send `/rpm` as fast as it likes: only the latest value is applied, and the drive
+ramps or replans smoothly between values.
+
+### Messages from `s1_osc.py` (to the sender's IP, port 9001)
+
+| address | arguments | when |
+|---|---|---|
+| `/tel` | target, actual, ripple, fet_c, vbus, armed, position_mode (7 floats) | 10 times a second |
+| `/status` | string, e.g. `IDLE`, `CLOSED_LOOP_CONTROL`, `connecting`, `stopping` | on change |
+| `/profile` | string | on change and on `/query` |
+| `/max_rpm` | float | on change and on `/query` |
+| `/profiles` | strings: names of all profiles in `profiles/` | at start, on `/query`, and when a profile is added or removed |
+
+`actual` is the 1 s average measured from the encoder angle, and `ripple` is the spread of the
+speed over 100 ms windows (last 2 s). `armed` is 1 when the motor is powered. `position_mode` is
+1 below the profile's crossover speed.
+
+### Options
+
+| option | default | |
+|---|---|---|
+| `--port` | 9000 | UDP port to receive on |
+| `--reply-port` | 9001 | UDP port telemetry is sent to |
+| `--reply-host` | the sender | fixed IP for telemetry (e.g. when the sender's replies go to another machine) |
+| `--osc-timeout` | 0 (off) | stop the motor if no OSC arrives for this many seconds while running. With it on, send `/ping` regularly |
+| `--headless` | off | no window |
+
+**Safety:** by default, if the OSC application crashes or the network drops, the motor keeps
+its last speed. For unattended use run with `--osc-timeout 3` and have the application send
+`/ping` every second (the Pd patch has a toggle for this). If `s1_osc.py` itself crashes or is
+killed, the drive's watchdog disarms the motor within 0.5 s.
+
+### Pure Data
+
+Open `s1_osc_test.pd` (Pd vanilla 0.51 or newer, no externals) while `s1_osc.py` runs. It
+connects to `localhost:9000` on load and asks for the current status. It has a speed number box
+with presets, STOP, E-STOP, query, a ping toggle, the telemetry unpacked into number boxes, and
+the **current profile**. Profiles are chosen in the `s1_osc.py` window; the patch only shows the
+one in use. (Other OSC apps can still switch profiles with `/profile <name>`, using the names
+from `/profiles`.) The sending chain is
+`[oscformat rpm]` → `[list prepend send]` → `[list trim]` → `[netsend -u -b]`; receiving is
+`[netreceive -u -b 9001]` → `[oscparse]` → `[list trim]` → `[route tel status profile max_rpm]`.
+
+### TouchDesigner
+
+- **OSC Out CHOP or DAT** → network address `127.0.0.1` (or the computer running `s1_osc.py`),
+  port `9000`. Send a channel named `rpm`, or from Python `op('oscout1').sendOSC('/rpm', [12.5])`.
+- **OSC In CHOP or DAT** on port `9001` receives `/tel` and `/status`.
+
+Running on another computer: start `s1_osc.py` on the machine connected to the ODrive, point
+the OSC app at that machine's IP on port 9000, and allow UDP 9000/9001 through its firewall.
 
 ---
 

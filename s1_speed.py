@@ -20,6 +20,44 @@ from s1_common import (connect, list_profiles, load_profile, interp_gains, map_c
 WATCHDOG_S = 0.5
 
 
+def speed_stats(hist, target):
+    """Speed figures from the drive's history [(t, setpoint_rpm, turns), ...].
+
+    a1 / a10: average speed over the last 1 s / 10 s (from the encoder angle).
+    s100: [(t, speed over 100 ms, setpoint)] for the last 10 s.
+    ripple: std of the 100 ms speeds over the last 2 s.
+    settled: the ramp has finished (setpoint == target for 2 s).
+    locked: settled and the 1 s average is on target.
+    Returns None until there is enough history.
+    """
+    h = list(hist)
+    if len(h) < 20:
+        return None
+    now = h[-1][0]
+
+    def avg(w):
+        j = next((k for k in range(len(h)) if h[k][0] >= now - w), None)
+        if j is None or now - h[j][0] < 0.8 * w:
+            return None
+        return (h[-1][2] - h[j][2]) / (now - h[j][0]) * 60
+    a1, a10 = avg(1.0), avg(10.0)
+    pts = [x for x in h if now - x[0] < 10]
+    s100, j = [], 0
+    for x in pts:
+        while pts[j][0] < x[0] - 0.1:
+            j += 1
+        if x[0] - pts[j][0] > 0.09:
+            s100.append((x[0], (x[2] - pts[j][2]) / (x[0] - pts[j][0]) * 60, x[1]))
+    recent = [s for s in s100 if now - s[0] < 2]
+    settled = bool(recent) and all(abs(s[2] - target) < 1e-3 for s in recent) and target > 0
+    ripple = statistics.pstdev([s[1] for s in recent]) if len(recent) > 1 else 0.0
+    e1 = (a1 - target) if a1 is not None else float("nan")
+    e10 = (a10 - target) if (a10 is not None and settled) else float("nan")
+    locked = settled and a1 is not None and abs(e1) < max(0.02, target * 2e-4) * 5
+    return dict(now=now, a1=a1, a10=a10, e1=e1, e10=e10, s100=s100, recent=recent,
+                ripple=ripple, settled=settled, locked=locked)
+
+
 class Drive(threading.Thread):
     def __init__(self, log):
         super().__init__(daemon=True)
@@ -211,11 +249,12 @@ class Drive(threading.Thread):
 
 
 class App:
-    def __init__(self, root, profile):
+    def __init__(self, root, profile, drive_cls=None, title="ODrive S1 - speed"):
         self.root = root
-        root.title("ODrive S1 - speed")
+        root.title(title)
         self.logq = queue.Queue()
-        self.drv = Drive(self.logq.put)
+        self.drv = (drive_cls or Drive)(self.logq.put)
+        self._shown_target = 0.0
         self.drv.start()
         self.build(profile)
         self.drv.cmd("connect", self.prof_var.get())
@@ -275,6 +314,7 @@ class App:
         v = max(0.0, min(v, mx))
         self.entry.set(f"{v:g}")
         self.scale.set(v)
+        self._shown_target = v
         self.drv.cmd("set", v)
 
     def tick(self):
@@ -284,6 +324,12 @@ class App:
         d, tel = self.drv, self.drv.tel
         if d.prof:
             self.scale.configure(to=d.prof["max_rpm"])
+        if d.prof and d.prof.get("name") and self.prof_var.get() != d.prof["name"]:
+            self.prof_var.set(d.prof["name"])           # profile changed elsewhere (e.g. over OSC)
+        if d.target != self._shown_target:          # changed elsewhere (e.g. over OSC)
+            self._shown_target = d.target
+            self.entry.set(f"{d.target:g}")
+            self.scale.set(d.target)
         if tel:
             try:
                 st = AxisState(tel["state"]).name
@@ -299,38 +345,20 @@ class App:
         self.root.after(100, self.tick)
 
     def draw(self):
-        h = list(self.drv.hist)
-        if len(h) < 20:
-            return
-        now = h[-1][0]
         tgt = self.drv.target
-
-        def avg(w):
-            j = next((k for k in range(len(h)) if h[k][0] >= now - w), None)
-            if j is None or now - h[j][0] < 0.8 * w:
-                return None
-            return (h[-1][2] - h[j][2]) / (now - h[j][0]) * 60
-        a1, a10 = avg(1.0), avg(10.0)
-        # 100 ms speeds over the last 10 s
-        pts = [x for x in h if now - x[0] < 10]
-        s100, j = [], 0
-        for x in pts:
-            while pts[j][0] < x[0] - 0.1:
-                j += 1
-            if x[0] - pts[j][0] > 0.09:
-                s100.append((x[0], (x[2] - pts[j][2]) / (x[0] - pts[j][0]) * 60, x[1]))
-        recent = [s for s in s100 if now - s[0] < 2]
-        settled = bool(recent) and all(abs(s[2] - tgt) < 1e-3 for s in recent) and tgt > 0
+        st = speed_stats(self.drv.hist, tgt)
+        if st is None:
+            return
+        now, a1, s100, recent = st["now"], st["a1"], st["s100"], st["recent"]
         if a1 is not None:
-            self.actual.configure(text=f"{a1:,.3f}", fg="#1b5e20" if settled else "#555")
+            self.actual.configure(text=f"{a1:,.3f}", fg="#1b5e20" if st["settled"] else "#555")
         if recent and tgt > 0:
-            sd = statistics.pstdev([s[1] for s in recent])
-            e1 = (a1 - tgt) if a1 is not None else float("nan")
-            e10 = (a10 - tgt) if (a10 is not None and settled) else float("nan")
-            self.stats.configure(text=f"target {tgt:,.2f}   1 s avg err {e1:+.3f}   10 s avg err {e10:+.4f}   "
+            sd = st["ripple"]
+            self.stats.configure(text=f"target {tgt:,.2f}   1 s avg err {st['e1']:+.3f}   "
+                                      f"10 s avg err {st['e10']:+.4f}   "
                                       f"100 ms ripple {sd:.3f} RPM ({sd/tgt*100:.2f} %)")
-            locked = settled and abs(e1) < max(0.02, tgt * 2e-4) * 5
-            self.lock.configure(text="LOCKED" if locked else "settling", fg="#1b5e20" if locked else "#e65100")
+            self.lock.configure(text="LOCKED" if st["locked"] else "settling",
+                                fg="#1b5e20" if st["locked"] else "#e65100")
         else:
             self.stats.configure(text="")
             self.lock.configure(text="")
